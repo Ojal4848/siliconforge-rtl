@@ -1,7 +1,10 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import os
 import re
 import io
+import json
+import base64
 import zipfile
 import subprocess
 from groq import Groq
@@ -341,6 +344,169 @@ def build_vivado_zip():
                 zf.write(fname)
     return buf.getvalue()
 
+def get_active_rtl_payload():
+    """Collects generated RTL, Testbench, and TCL script for local bridge transmission."""
+    payload = {}
+    for fname in ["design.sv", "tb_design.sv", "run_synth.tcl"]:
+        if os.path.exists(fname):
+            with open(fname, "r") as f:
+                payload[fname] = f.read()
+    return payload
+
+def render_vivado_bridge_ui(widget_id="main"):
+    """
+    Browser-side Smart Detector:
+    - Pings http://127.0.0.1:8765 on the user's laptop.
+    - If local Vivado is installed: hides ZIP download completely and shows direct LAUNCH LOCAL VIVADO button.
+    - If local Vivado is NOT installed: shows ONLY the DOWNLOAD VIVADO BUNDLE (.ZIP) button.
+    """
+    has_files = os.path.exists("design.sv")
+    payload_json = json.dumps(get_active_rtl_payload())
+    zip_b64 = base64.b64encode(build_vivado_zip()).decode() if has_files else ""
+
+    html_code = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+        body {{
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+            color: #f8fafc;
+        }}
+        .btn {{
+            width: 100%;
+            box-sizing: border-box;
+            padding: 0.65rem 1rem;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            cursor: pointer;
+            text-align: center;
+            display: block;
+            text-decoration: none;
+            transition: all 0.2s ease;
+        }}
+        .btn-local {{
+            background: #059669;
+            color: #ffffff;
+            border: 1px solid #34d399;
+        }}
+        .btn-local:hover {{
+            background: #047857;
+            box-shadow: 0 0 16px rgba(52, 211, 153, 0.35);
+        }}
+        .btn-zip {{
+            background: #0284c7;
+            color: #ffffff;
+            border: 1px solid #38bdf8;
+        }}
+        .btn-zip:hover {{
+            background: #0369a1;
+            box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+        }}
+        .status-text {{
+            margin-top: 6px;
+            font-family: monospace;
+            font-size: 0.76rem;
+            color: #94a3b8;
+            text-align: center;
+        }}
+        .hidden {{
+            display: none !important;
+        }}
+    </style>
+    </head>
+    <body>
+        <div id="local-box-{widget_id}" class="hidden">
+            <button class="btn btn-local" onclick="launchLocalVivado()">⚡ LAUNCH LOCAL VIVADO IDE</button>
+            <div id="status-{widget_id}" class="status-text">● Local Vivado Detected on Laptop</div>
+        </div>
+
+        <div id="zip-box-{widget_id}" class="hidden">
+            <a id="zip-link-{widget_id}" class="btn btn-zip" download="siliconforge_vivado_project.zip">⬇ DOWNLOAD VIVADO BUNDLE (.ZIP)</a>
+            <div class="status-text">No local Vivado bridge detected — ZIP export enabled</div>
+        </div>
+
+        <script>
+            const hasFiles = {"true" if has_files else "false"};
+            const rtlPayload = {payload_json};
+            const zipBase64 = "{zip_b64}";
+
+            const localBox = document.getElementById("local-box-{widget_id}");
+            const zipBox = document.getElementById("zip-box-{widget_id}");
+            const statusEl = document.getElementById("status-{widget_id}");
+            const zipLink = document.getElementById("zip-link-{widget_id}");
+
+            if (hasFiles && zipBase64) {{
+                zipLink.href = "data:application/zip;base64," + zipBase64;
+            }}
+
+            async function detectLocalVivado() {{
+                try {{
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 1200);
+                    const res = await fetch("http://127.0.0.1:8765/", {{ signal: controller.signal }});
+                    clearTimeout(timeoutId);
+                    const data = await res.json();
+
+                    if (data && data.has_vivado) {{
+                        localBox.classList.remove("hidden");
+                        zipBox.classList.add("hidden");
+                        const verMatch = (data.vivado_path || "").match(/Vivado\\\\([^\\\\]+)/i);
+                        if (verMatch) {{
+                            statusEl.textContent = "● Local Vivado " + verMatch[1] + " Ready (No ZIP needed)";
+                        }}
+                        return;
+                    }}
+                }} catch (e) {{
+                    // Bridge not running on client PC -> fallback to ZIP mode
+                }}
+
+                // Only show ZIP option if local Vivado is NOT detected AND files exist
+                localBox.classList.add("hidden");
+                if (hasFiles) {{
+                    zipBox.classList.remove("hidden");
+                }}
+            }}
+
+            async function launchLocalVivado() {{
+                if (!hasFiles) {{
+                    statusEl.style.color = "#f87171";
+                    statusEl.textContent = "Run synthesis first to generate RTL files.";
+                    return;
+                }}
+                statusEl.style.color = "#38bdf8";
+                statusEl.textContent = "Sending RTL to local Vivado...";
+                try {{
+                    const res = await fetch("http://127.0.0.1:8765/", {{
+                        method: "POST",
+                        headers: {{ "Content-Type": "application/json" }},
+                        body: JSON.stringify(rtlPayload)
+                    }});
+                    if (res.ok) {{
+                        statusEl.style.color = "#34d399";
+                        statusEl.textContent = "✓ Vivado GUI Launching on Your PC!";
+                    }} else {{
+                        statusEl.style.color = "#f87171";
+                        statusEl.textContent = "Error launching Vivado from bridge.";
+                    }}
+                }} catch (err) {{
+                    statusEl.style.color = "#f87171";
+                    statusEl.textContent = "Bridge disconnected. Start local_vivado_bridge.py.";
+                }}
+            }}
+
+            detectLocalVivado();
+        </script>
+    </body>
+    </html>
+    """
+    components.html(html_code, height=74)
+
 def ask_architect_copilot(prompt_text: str, api_key: str, model_name: str):
     """Queries the SoC Architect LLM with live design.sv and utilization.rpt context."""
     st.session_state.chat_history.append({"role": "user", "content": prompt_text})
@@ -385,15 +551,13 @@ st.sidebar.markdown("### SYSTEM CONFIGURATION")
 env_api_key = os.environ.get("GROQ_API_KEY", "").strip()
 if env_api_key:
     st.sidebar.success("● Groq API Key: Auto-Initialized")
-    custom_key = st.sidebar.text_input("Override API Key (Optional)", type="password", placeholder="Leave blank to use server key")
-    user_api_key = custom_key.strip() if custom_key.strip() else env_api_key
-else:
-    user_api_key = st.sidebar.text_input("Groq API Key", type="password", placeholder="gsk_...").strip()
+override_key = st.sidebar.text_input("Override API Key (Optional)", type="password", placeholder="Leave blank to use server key")
+active_api_key = override_key.strip() if override_key.strip() else env_api_key
 
 available_models = []
-if user_api_key:
+if active_api_key:
     try:
-        client = Groq(api_key=user_api_key)
+        client = Groq(api_key=active_api_key)
         models_data = client.models.list()
         available_models = [
             m.id for m in models_data.data 
@@ -404,7 +568,7 @@ if user_api_key:
         st.sidebar.error("API Authentication Failed.")
 
 if not available_models:
-    available_models = ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "mixtral-8x7b-32768"]
+    available_models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"]
 
 model_choice = st.sidebar.selectbox("Synthesis LLM Model", available_models)
 target_luts = st.sidebar.number_input("Max CLB LUT Budget", value=250, step=10)
@@ -413,27 +577,9 @@ max_retries = st.sidebar.slider("Optimization Passes", min_value=1, max_value=3,
 st.sidebar.markdown("---")
 st.sidebar.markdown("### EDA WORKSPACE LAUNCHER")
 
-# Always show Open Project in Vivado IDE button
-if st.sidebar.button("Open Project in Vivado IDE", use_container_width=True):
-    if eda_env["has_vivado"]:
-        xpr_path = os.path.abspath("agent_project/agent_project.xpr")
-        if os.path.exists(xpr_path):
-            subprocess.Popen([eda_env["vivado_bin"], xpr_path])
-            st.sidebar.success("Launching AMD Vivado GUI...")
-        else:
-            st.sidebar.error("No active .xpr project found. Execute synthesis first.")
-    else:
-        st.sidebar.info("Cloud Host Detected: Download the Vivado Bundle (.ZIP) below to open on your local PC's Vivado IDE, or use the Online Simulator.")
-
-# Downloadable Vivado Project Bundle (.ZIP)
-if os.path.exists("design.sv"):
-    st.sidebar.download_button(
-        label="⬇ Download Vivado Bundle (.ZIP)",
-        data=build_vivado_zip(),
-        file_name="siliconforge_vivado_project.zip",
-        mime="application/zip",
-        use_container_width=True
-    )
+# Smart Local Vivado Detector vs. ZIP Fallback (Sidebar)
+with st.sidebar:
+    render_vivado_bridge_ui(widget_id="sidebar")
 
 # Online Waveform & Synthesis Fallback Link
 st.sidebar.link_button(
@@ -567,38 +713,20 @@ user_prompt = st.text_area(
     height=110
 )
 
-col_btn1, col_btn2, col_btn3 = st.columns([1.3, 1.3, 1.4])
+col_btn1, col_btn2 = st.columns([1.4, 1.6])
 with col_btn1:
     run_clicked = st.button("EXECUTE SYNTHESIS WORKFLOW", use_container_width=True)
 with col_btn2:
-    if st.button("LAUNCH VIVADO IDE PROJECT", use_container_width=True):
-        if eda_env["has_vivado"]:
-            xpr_path = os.path.abspath("agent_project/agent_project.xpr")
-            if os.path.exists(xpr_path):
-                subprocess.Popen([eda_env["vivado_bin"], xpr_path])
-                st.success("Opening project in AMD Vivado GUI...")
-            else:
-                st.error("No active .xpr project found. Execute synthesis first.")
-        else:
-            st.info("Running in Cloud Mode: Download the Vivado Bundle (.ZIP) on the right to open locally in Vivado.")
-with col_btn3:
-    if os.path.exists("design.sv"):
-        st.download_button(
-            label="⬇ DOWNLOAD VIVADO BUNDLE (.ZIP)",
-            data=build_vivado_zip(),
-            file_name="siliconforge_vivado_project.zip",
-            mime="application/zip",
-            use_container_width=True
-        )
+    render_vivado_bridge_ui(widget_id="main")
 
 if run_clicked:
-    if not user_api_key:
+    if not active_api_key:
         st.error("Authentication Required: Enter your Groq API Key in the left sidebar.")
     else:
         with st.spinner("Executing RTL generation and batch EDA synthesis..."):
             success = run_autonomous_loop(
                 user_requirement=user_prompt,
-                api_key=user_api_key,
+                api_key=active_api_key,
                 model_name=model_choice,
                 target_luts=target_luts,
                 max_iterations=max_retries
@@ -607,6 +735,7 @@ if run_clicked:
             st.success("Synthesis Completed: Design converged within target PPA constraints.")
         else:
             st.warning("Synthesis Finished: Review post-synthesis utilization and timing logs below.")
+        st.rerun()
 
 if os.path.exists("utilization.rpt"):
     st.markdown("<br>", unsafe_allow_html=True)
@@ -703,11 +832,11 @@ with st.form("architect_console_form", clear_on_submit=True):
 active_query = quick_query if quick_query else (typed_query.strip() if submitted and typed_query.strip() else None)
 
 if active_query:
-    if not user_api_key:
+    if not active_api_key:
         st.error("Groq API Key required in the left sidebar.")
     else:
         with st.spinner("Principal Architect analyzing RTL & PPA telemetry..."):
-            ask_architect_copilot(active_query, user_api_key, model_choice)
+            ask_architect_copilot(active_query, active_api_key, model_choice)
 
 if st.session_state.chat_history:
     for msg in st.session_state.chat_history:
@@ -740,3 +869,4 @@ st.markdown(f"""
     SILICONFORGE // AUTONOMOUS RTL &amp; EDA PLATFORM &nbsp;•&nbsp; ENGINE: {active_engine_label} &nbsp;•&nbsp; IEEE 1800 SYSTEMVERILOG
 </div>
 """, unsafe_allow_html=True)
+ 
