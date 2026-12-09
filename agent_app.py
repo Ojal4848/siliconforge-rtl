@@ -6,7 +6,6 @@ import io
 import json
 import base64
 import zipfile
-import subprocess
 from groq import Groq
 from agent_engine import run_autonomous_loop, detect_eda_environment
 
@@ -484,7 +483,7 @@ def render_vivado_bridge_ui(widget_id="main"):
                 try {{
                     const res = await fetch("http://127.0.0.1:8765/", {{
                         method: "POST",
-                        headers: {{ "Content-Type": "application/json" }},
+                        headers: {{ "Content-Type": "text/plain" }},
                         body: JSON.stringify(rtlPayload)
                     }});
                     if (res.ok) {{
@@ -869,4 +868,3 @@ st.markdown(f"""
     SILICONFORGE // AUTONOMOUS RTL &amp; EDA PLATFORM &nbsp;•&nbsp; ENGINE: {active_engine_label} &nbsp;•&nbsp; IEEE 1800 SYSTEMVERILOG
 </div>
 """, unsafe_allow_html=True)
- 
