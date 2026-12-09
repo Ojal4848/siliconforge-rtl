@@ -2,7 +2,6 @@
 import os
 
 def create_synthesis_tcl(top_module="top_module"):
-    # Use relative filenames so run_synth.tcl works identically on Render Linux AND your Windows PC
     tcl_content = f"""# Create or overwrite Vivado Project cleanly
 create_project -force agent_project ./agent_project -part xcku035-fbva900-2-e
 
@@ -31,10 +30,7 @@ synth_design -top {top_module} -part xcku035-fbva900-2-e
 report_utilization -file utilization.rpt
 report_timing_summary -file timing.rpt
 
-# Save the project state
-save_project_as -force agent_project ./agent_project
-
-# Automatically open the Elaborated RTL Schematic in Vivado GUI
+# Open Elaborated RTL Schematic in Vivado GUI
 catch {{synth_design -rtl -name rtl_1}}
 """
     with open("run_synth.tcl", "w") as f:
