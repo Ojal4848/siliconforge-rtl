@@ -354,14 +354,85 @@ def get_active_rtl_payload():
 
 def render_vivado_bridge_ui(widget_id="main"):
     """
-    Browser-side Smart Detector:
-    - Pings http://127.0.0.1:8765 on the user's laptop.
-    - If local Vivado is installed: hides ZIP download completely and shows direct LAUNCH LOCAL VIVADO button.
-    - If local Vivado is NOT installed: shows ONLY the DOWNLOAD VIVADO BUNDLE (.ZIP) button.
+    Self-Guiding Universal Client Vivado Integration:
+    1. Local Vivado Connector active -> Direct 1-click GUI launch.
+    2. Not connected yet -> Shows Folder Sync, .ZIP Bundle, and a 1-click self-installing Windows Vivado Connector (.bat).
     """
     has_files = os.path.exists("design.sv")
     payload_json = json.dumps(get_active_rtl_payload())
     zip_b64 = base64.b64encode(build_vivado_zip()).decode() if has_files else ""
+
+    installer_bat = r"""@echo off
+title SILICONFORGE Vivado Connector Setup
+echo Installing SILICONFORGE Local Vivado Bridge...
+set "APP_DIR=%USERPROFILE%\SiliconForge_Connector"
+set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+if not exist "%APP_DIR%" mkdir "%APP_DIR%"
+
+(
+echo import os, glob, subprocess, json
+echo from http.server import BaseHTTPRequestHandler, HTTPServer
+echo.
+echo WORKSPACE = os.path.expanduser^(r"~\SiliconForge_Workspace"^)
+echo os.makedirs^(WORKSPACE, exist_ok=True^)
+echo.
+echo DEFAULT_TCL = """create_project -force agent_project ./agent_project -part xcku035-fbva900-2-e
+echo if {[file exists "design.sv"]} { add_files -norecurse "design.sv"; set_property file_type {SystemVerilog} [get_files "design.sv"] }
+echo if {[file exists "tb_design.sv"]} { add_files -fileset sim_1 -norecurse "tb_design.sv"; set_property file_type {SystemVerilog} [get_files "tb_design.sv"] }
+echo set_property top top_module [current_fileset]
+echo update_compile_order -fileset sources_1
+echo synth_design -top top_module -part xcku035-fbva900-2-e
+echo catch {synth_design -rtl -name rtl_1}
+echo """
+echo.
+echo def find_local_vivado^(^):
+echo     for p in [r"C:\Xilinx\Vivado\*\bin\vivado.bat", r"D:\Xilinx\Vivado\*\bin\vivado.bat", r"C:\AMD\Vivado\*\bin\vivado.bat"]:
+echo         m = sorted^(glob.glob^(p^), reverse=True^)
+echo         if m: return m[0]
+echo     return None
+echo.
+echo class BridgeHandler^(BaseHTTPRequestHandler^):
+echo     def _cors^(self, code=200^):
+echo         self.send_response^(code^)
+echo         self.send_header^("Access-Control-Allow-Origin", "*"^)
+echo         self.send_header^("Access-Control-Allow-Methods", "GET, POST, OPTIONS"^)
+echo         self.send_header^("Access-Control-Allow-Headers", "Content-Type"^)
+echo         self.send_header^("Access-Control-Allow-Private-Network", "true"^)
+echo         self.end_headers^(^)
+echo     def do_OPTIONS^(self^): self._cors^(200^)
+echo     def do_GET^(self^):
+echo         vp = find_local_vivado^(^)
+echo         self._cors^(200^)
+echo         self.wfile.write^(json.dumps^({"has_vivado": bool^(vp^), "vivado_path": vp}^).encode^(^)^)
+echo     def do_POST^(self^):
+echo         length = int^(self.headers.get^("Content-Length", 0^)^)
+echo         payload = json.loads^(self.rfile.read^(length^).decode^(^)^)
+echo         vp = find_local_vivado^(^)
+echo         if not vp:
+echo             self._cors^(404^); return
+echo         for fn in ["design.sv", "tb_design.sv"]:
+echo             if fn in payload and payload[fn].strip^(^):
+echo                 with open^(os.path.join^(WORKSPACE, fn^), "w"^) as f: f.write^(payload[fn]^)
+echo         tcl = payload.get^("run_synth.tcl", ""^).strip^(^) or DEFAULT_TCL
+echo         with open^(os.path.join^(WORKSPACE, "run_synth.tcl"^), "w"^) as f: f.write^(tcl^)
+echo         subprocess.Popen^(["cmd", "/c", vp, "-mode", "gui", "-source", "run_synth.tcl"], cwd=WORKSPACE, creationflags=subprocess.CREATE_NEW_CONSOLE^)
+echo         self._cors^(200^)
+echo         self.wfile.write^(b'{"status": "launched"}'^)
+echo.
+echo if __name__ == "__main__":
+echo     HTTPServer^(^("127.0.0.1", 8765^), BridgeHandler^).serve_forever^(^)
+) > "%APP_DIR%\local_vivado_bridge.py"
+
+(
+echo Set WshShell = CreateObject^("WScript.Shell"^)
+echo WshShell.Run "pyw ""%APP_DIR%\local_vivado_bridge.py""", 0, False
+) > "%STARTUP_DIR%\start_siliconforge_bridge.vbs"
+
+wscript.exe "%STARTUP_DIR%\start_siliconforge_bridge.vbs"
+echo Done! Refresh SILICONFORGE in your browser to use 1-Click Vivado Launch.
+pause
+"""
+    installer_b64 = base64.b64encode(installer_bat.encode("utf-8")).decode()
 
     html_code = f"""
     <!DOCTYPE html>
@@ -375,14 +446,19 @@ def render_vivado_bridge_ui(widget_id="main"):
             font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
             color: #f8fafc;
         }}
+        .btn-row {{
+            display: flex;
+            gap: 8px;
+            width: 100%;
+        }}
         .btn {{
             width: 100%;
             box-sizing: border-box;
-            padding: 0.65rem 1rem;
+            padding: 0.6rem 0.8rem;
             border-radius: 6px;
-            font-size: 0.9rem;
+            font-size: 0.84rem;
             font-weight: 600;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.03em;
             cursor: pointer;
             text-align: center;
             display: block;
@@ -398,19 +474,42 @@ def render_vivado_bridge_ui(widget_id="main"):
             background: #047857;
             box-shadow: 0 0 16px rgba(52, 211, 153, 0.35);
         }}
-        .btn-zip {{
+        .btn-perm {{
             background: #0284c7;
             color: #ffffff;
             border: 1px solid #38bdf8;
         }}
-        .btn-zip:hover {{
+        .btn-perm:hover {{
             background: #0369a1;
-            box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+        }}
+        .btn-zip {{
+            background: #0f172a;
+            color: #38bdf8;
+            border: 1px solid #334155;
+        }}
+        .btn-zip:hover {{
+            border-color: #38bdf8;
+        }}
+        .setup-guide {{
+            margin-top: 8px;
+            background: #0b101d;
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 8px 10px;
+            font-size: 0.76rem;
+            color: #cbd5e1;
+            line-height: 1.45;
+        }}
+        .setup-link {{
+            color: #34d399;
+            font-weight: 600;
+            text-decoration: underline;
+            cursor: pointer;
         }}
         .status-text {{
-            margin-top: 6px;
+            margin-top: 5px;
             font-family: monospace;
-            font-size: 0.76rem;
+            font-size: 0.74rem;
             color: #94a3b8;
             text-align: center;
         }}
@@ -420,28 +519,46 @@ def render_vivado_bridge_ui(widget_id="main"):
     </style>
     </head>
     <body>
+        <!-- Tier 1: Local Vivado Detected -->
         <div id="local-box-{widget_id}" class="hidden">
             <button class="btn btn-local" onclick="launchLocalVivado()">⚡ LAUNCH LOCAL VIVADO IDE</button>
-            <div id="status-{widget_id}" class="status-text">● Local Vivado Detected on Laptop</div>
+            <div id="status-local-{widget_id}" class="status-text">● Local Vivado Connected</div>
         </div>
 
-        <div id="zip-box-{widget_id}" class="hidden">
-            <a id="zip-link-{widget_id}" class="btn btn-zip" download="siliconforge_vivado_project.zip">⬇ DOWNLOAD VIVADO BUNDLE (.ZIP)</a>
-            <div class="status-text">No local Vivado bridge detected — ZIP export enabled</div>
+        <!-- Tier 2 & 3: Self-Guiding Setup for New Laptops -->
+        <div id="public-box-{widget_id}" class="hidden">
+            <div class="btn-row">
+                <button id="perm-btn-{widget_id}" class="btn btn-perm" onclick="syncToLocalFolder()">📁 SYNC TO FOLDER</button>
+                <a id="zip-link-{widget_id}" class="btn btn-zip" download="siliconforge_vivado_project.zip">⬇ .ZIP BUNDLE</a>
+            </div>
+            <div class="setup-guide">
+                <strong>Have AMD Vivado installed on Windows?</strong><br>
+                1. <a id="inst-link-{widget_id}" class="setup-link" download="Install_SiliconForge_Vivado_Connector.bat">Download 1-Click Vivado Auto-Connector (.bat)</a><br>
+                2. Run it once, then <a href="javascript:location.reload()" style="color:#38bdf8;">refresh this page</a> to unlock direct Vivado launch.
+            </div>
+            <div id="status-public-{widget_id}" class="status-text"></div>
         </div>
 
         <script>
             const hasFiles = {"true" if has_files else "false"};
             const rtlPayload = {payload_json};
             const zipBase64 = "{zip_b64}";
+            const installerBase64 = "{installer_b64}";
 
             const localBox = document.getElementById("local-box-{widget_id}");
-            const zipBox = document.getElementById("zip-box-{widget_id}");
-            const statusEl = document.getElementById("status-{widget_id}");
+            const publicBox = document.getElementById("public-box-{widget_id}");
+            const statusLocal = document.getElementById("status-local-{widget_id}");
+            const statusPublic = document.getElementById("status-public-{widget_id}");
             const zipLink = document.getElementById("zip-link-{widget_id}");
+            const instLink = document.getElementById("inst-link-{widget_id}");
+            const permBtn = document.getElementById("perm-btn-{widget_id}");
 
+            instLink.href = "data:application/octet-stream;base64," + installerBase64;
             if (hasFiles && zipBase64) {{
                 zipLink.href = "data:application/zip;base64," + zipBase64;
+            }} else {{
+                zipLink.classList.add("hidden");
+                permBtn.classList.add("hidden");
             }}
 
             async function detectLocalVivado() {{
@@ -454,32 +571,27 @@ def render_vivado_bridge_ui(widget_id="main"):
 
                     if (data && data.has_vivado) {{
                         localBox.classList.remove("hidden");
-                        zipBox.classList.add("hidden");
+                        publicBox.classList.add("hidden");
                         const verMatch = (data.vivado_path || "").match(/Vivado\\\\([^\\\\]+)/i);
                         if (verMatch) {{
-                            statusEl.textContent = "● Local Vivado " + verMatch[1] + " Ready (No ZIP needed)";
+                            statusLocal.textContent = "● Local Vivado " + verMatch[1] + " Ready (Auto-Connected)";
                         }}
                         return;
                     }}
-                }} catch (e) {{
-                    // Bridge not running on client PC -> fallback to ZIP mode
-                }}
+                }} catch (e) {{}}
 
-                // Only show ZIP option if local Vivado is NOT detected AND files exist
                 localBox.classList.add("hidden");
-                if (hasFiles) {{
-                    zipBox.classList.remove("hidden");
-                }}
+                publicBox.classList.remove("hidden");
             }}
 
             async function launchLocalVivado() {{
                 if (!hasFiles) {{
-                    statusEl.style.color = "#f87171";
-                    statusEl.textContent = "Run synthesis first to generate RTL files.";
+                    statusLocal.style.color = "#f87171";
+                    statusLocal.textContent = "Click 'Execute Synthesis Workflow' first to generate RTL.";
                     return;
                 }}
-                statusEl.style.color = "#38bdf8";
-                statusEl.textContent = "Sending RTL to local Vivado...";
+                statusLocal.style.color = "#38bdf8";
+                statusLocal.textContent = "Launching Vivado IDE on your PC...";
                 try {{
                     const res = await fetch("http://127.0.0.1:8765/", {{
                         method: "POST",
@@ -487,16 +599,50 @@ def render_vivado_bridge_ui(widget_id="main"):
                         body: JSON.stringify(rtlPayload)
                     }});
                     if (res.ok) {{
-                        statusEl.style.color = "#34d399";
-                        statusEl.textContent = "✓ Vivado GUI Launching on Your PC!";
-                    }} else {{
-                        statusEl.style.color = "#f87171";
-                        statusEl.textContent = "Error launching Vivado from bridge.";
+                        statusLocal.style.color = "#34d399";
+                        statusLocal.textContent = "✓ Vivado GUI Launching!";
                     }}
                 }} catch (err) {{
-                    statusEl.style.color = "#f87171";
-                    statusEl.textContent = "Bridge disconnected. Start local_vivado_bridge.py.";
+                    localBox.classList.add("hidden");
+                    publicBox.classList.remove("hidden");
                 }}
+            }}
+
+            async function syncToLocalFolder() {{
+                if (!hasFiles) return;
+                if (!window.showDirectoryPicker) {{
+                    statusPublic.style.color = "#f87171";
+                    statusPublic.textContent = "Use the .ZIP Bundle button on this browser.";
+                    return;
+                }}
+                try {{
+                    const dirHandle = await window.showDirectoryPicker({{ mode: "readwrite" }});
+                    const defaultTcl = `create_project -force agent_project ./agent_project -part xcku035-fbva900-2-e
+add_files -norecurse "design.sv"
+set_property file_type {{SystemVerilog}} [get_files "design.sv"]
+add_files -fileset sim_1 -norecurse "tb_design.sv"
+set_property file_type {{SystemVerilog}} [get_files "tb_design.sv"]
+set_property top top_module [current_fileset]
+update_compile_order -fileset sources_1
+synth_design -top top_module -part xcku035-fbva900-2-e
+catch {{synth_design -rtl -name rtl_1}}
+`;
+                    const filesToWrite = {{
+                        "design.sv": rtlPayload["design.sv"] || "",
+                        "tb_design.sv": rtlPayload["tb_design.sv"] || "",
+                        "run_synth.tcl": (rtlPayload["run_synth.tcl"] || "").trim() || defaultTcl
+                    }};
+
+                    for (const [name, content] of Object.entries(filesToWrite)) {{
+                        if (!content) continue;
+                        const fileHandle = await dirHandle.getFileHandle(name, {{ create: true }});
+                        const writable = await fileHandle.createWritable();
+                        await writable.write(content);
+                        await writable.close();
+                    }}
+                    statusPublic.style.color = "#34d399";
+                    statusPublic.textContent = "✓ Saved RTL & TCL directly to your selected folder!";
+                }} catch (err) {{}}
             }}
 
             detectLocalVivado();
@@ -504,7 +650,7 @@ def render_vivado_bridge_ui(widget_id="main"):
     </body>
     </html>
     """
-    components.html(html_code, height=74)
+    components.html(html_code, height=138)
 
 def ask_architect_copilot(prompt_text: str, api_key: str, model_name: str):
     """Queries the SoC Architect LLM with live design.sv and utilization.rpt context."""
