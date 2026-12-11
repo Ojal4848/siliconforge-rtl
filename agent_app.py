@@ -362,76 +362,68 @@ def render_vivado_bridge_ui(widget_id="main"):
     payload_json = json.dumps(get_active_rtl_payload())
     zip_b64 = base64.b64encode(build_vivado_zip()).decode() if has_files else ""
 
-    installer_bat = r"""@echo off
-title SILICONFORGE Vivado Connector Setup
-echo Installing SILICONFORGE Local Vivado Bridge...
-set "APP_DIR=%USERPROFILE%\SiliconForge_Connector"
-set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
-if not exist "%APP_DIR%" mkdir "%APP_DIR%"
+    bridge_py_lines = [
+        'import os, glob, subprocess, json',
+        'from http.server import BaseHTTPRequestHandler, HTTPServer',
+        'WORKSPACE = os.path.expanduser(r"~\\SiliconForge_Workspace")',
+        'os.makedirs(WORKSPACE, exist_ok=True)',
+        'DEFAULT_TCL = """create_project -force agent_project ./agent_project -part xcku035-fbva900-2-e',
+        'if {[file exists "design.sv"]} { add_files -norecurse "design.sv"; set_property file_type {SystemVerilog} [get_files "design.sv"] }',
+        'if {[file exists "tb_design.sv"]} { add_files -fileset sim_1 -norecurse "tb_design.sv"; set_property file_type {SystemVerilog} [get_files "tb_design.sv"] }',
+        'set_property top top_module [current_fileset]',
+        'update_compile_order -fileset sources_1',
+        'synth_design -top top_module -part xcku035-fbva900-2-e',
+        'catch {synth_design -rtl -name rtl_1}"""',
+        'def find_local_vivado():',
+        '    for p in [r"C:\\Xilinx\\Vivado\\*\\bin\\vivado.bat", r"D:\\Xilinx\\Vivado\\*\\bin\\vivado.bat", r"C:\\AMD\\Vivado\\*\\bin\\vivado.bat"]:',
+        '        m = sorted(glob.glob(p), reverse=True)',
+        '        if m: return m[0]',
+        '    return None',
+        'class BridgeHandler(BaseHTTPRequestHandler):',
+        '    def _cors(self, code=200):',
+        '        self.send_response(code)',
+        '        self.send_header("Access-Control-Allow-Origin", "*")',
+        '        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")',
+        '        self.send_header("Access-Control-Allow-Headers", "Content-Type")',
+        '        self.send_header("Access-Control-Allow-Private-Network", "true")',
+        '        self.end_headers()',
+        '    def do_OPTIONS(self): self._cors(200)',
+        '    def do_GET(self):',
+        '        vp = find_local_vivado()',
+        '        self._cors(200)',
+        '        self.wfile.write(json.dumps({"has_vivado": bool(vp), "vivado_path": vp}).encode())',
+        '    def do_POST(self):',
+        '        length = int(self.headers.get("Content-Length", 0))',
+        '        payload = json.loads(self.rfile.read(length).decode())',
+        '        vp = find_local_vivado()',
+        '        if not vp: self._cors(404); return',
+        '        for fn in ["design.sv", "tb_design.sv"]:',
+        '            if fn in payload and payload[fn].strip():',
+        '                with open(os.path.join(WORKSPACE, fn), "w") as f: f.write(payload[fn])',
+        '        tcl = payload.get("run_synth.tcl", "").strip() or DEFAULT_TCL',
+        '        with open(os.path.join(WORKSPACE, "run_synth.tcl"), "w") as f: f.write(tcl)',
+        '        subprocess.Popen(["cmd", "/c", vp, "-mode", "gui", "-source", "run_synth.tcl"], cwd=WORKSPACE, creationflags=subprocess.CREATE_NEW_CONSOLE)',
+        '        self._cors(200)',
+        '        self.wfile.write(b\'{"status": "launched"}\')',
+        'if __name__ == "__main__":',
+        '    HTTPServer(("127.0.0.1", 8765), BridgeHandler).serve_forever()',
+    ]
+    bridge_b64 = base64.b64encode("\n".join(bridge_py_lines).encode("utf-8")).decode()
 
-(
-echo import os, glob, subprocess, json
-echo from http.server import BaseHTTPRequestHandler, HTTPServer
-echo.
-echo WORKSPACE = os.path.expanduser^(r"~\SiliconForge_Workspace"^)
-echo os.makedirs^(WORKSPACE, exist_ok=True^)
-echo.
-echo DEFAULT_TCL = """create_project -force agent_project ./agent_project -part xcku035-fbva900-2-e
-echo if {[file exists "design.sv"]} { add_files -norecurse "design.sv"; set_property file_type {SystemVerilog} [get_files "design.sv"] }
-echo if {[file exists "tb_design.sv"]} { add_files -fileset sim_1 -norecurse "tb_design.sv"; set_property file_type {SystemVerilog} [get_files "tb_design.sv"] }
-echo set_property top top_module [current_fileset]
-echo update_compile_order -fileset sources_1
-echo synth_design -top top_module -part xcku035-fbva900-2-e
-echo catch {synth_design -rtl -name rtl_1}
-echo """
-echo.
-echo def find_local_vivado^(^):
-echo     for p in [r"C:\Xilinx\Vivado\*\bin\vivado.bat", r"D:\Xilinx\Vivado\*\bin\vivado.bat", r"C:\AMD\Vivado\*\bin\vivado.bat"]:
-echo         m = sorted^(glob.glob^(p^), reverse=True^)
-echo         if m: return m[0]
-echo     return None
-echo.
-echo class BridgeHandler^(BaseHTTPRequestHandler^):
-echo     def _cors^(self, code=200^):
-echo         self.send_response^(code^)
-echo         self.send_header^("Access-Control-Allow-Origin", "*"^)
-echo         self.send_header^("Access-Control-Allow-Methods", "GET, POST, OPTIONS"^)
-echo         self.send_header^("Access-Control-Allow-Headers", "Content-Type"^)
-echo         self.send_header^("Access-Control-Allow-Private-Network", "true"^)
-echo         self.end_headers^(^)
-echo     def do_OPTIONS^(self^): self._cors^(200^)
-echo     def do_GET^(self^):
-echo         vp = find_local_vivado^(^)
-echo         self._cors^(200^)
-echo         self.wfile.write^(json.dumps^({"has_vivado": bool^(vp^), "vivado_path": vp}^).encode^(^)^)
-echo     def do_POST^(self^):
-echo         length = int^(self.headers.get^("Content-Length", 0^)^)
-echo         payload = json.loads^(self.rfile.read^(length^).decode^(^)^)
-echo         vp = find_local_vivado^(^)
-echo         if not vp:
-echo             self._cors^(404^); return
-echo         for fn in ["design.sv", "tb_design.sv"]:
-echo             if fn in payload and payload[fn].strip^(^):
-echo                 with open^(os.path.join^(WORKSPACE, fn^), "w"^) as f: f.write^(payload[fn]^)
-echo         tcl = payload.get^("run_synth.tcl", ""^).strip^(^) or DEFAULT_TCL
-echo         with open^(os.path.join^(WORKSPACE, "run_synth.tcl"^), "w"^) as f: f.write^(tcl^)
-echo         subprocess.Popen^(["cmd", "/c", vp, "-mode", "gui", "-source", "run_synth.tcl"], cwd=WORKSPACE, creationflags=subprocess.CREATE_NEW_CONSOLE^)
-echo         self._cors^(200^)
-echo         self.wfile.write^(b'{"status": "launched"}'^)
-echo.
-echo if __name__ == "__main__":
-echo     HTTPServer^(^("127.0.0.1", 8765^), BridgeHandler^).serve_forever^(^)
-) > "%APP_DIR%\local_vivado_bridge.py"
-
-(
-echo Set WshShell = CreateObject^("WScript.Shell"^)
-echo WshShell.Run "pyw ""%APP_DIR%\local_vivado_bridge.py""", 0, False
-) > "%STARTUP_DIR%\start_siliconforge_bridge.vbs"
-
-wscript.exe "%STARTUP_DIR%\start_siliconforge_bridge.vbs"
-echo Done! Refresh SILICONFORGE in your browser to use 1-Click Vivado Launch.
-pause
-"""
+    installer_bat = "\r\n".join([
+        '@echo off',
+        'title SILICONFORGE Vivado Connector Setup',
+        'echo Installing SILICONFORGE Local Vivado Bridge...',
+        'set "APP_DIR=%USERPROFILE%\\SiliconForge_Connector"',
+        'set "STARTUP_DIR=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"',
+        'if not exist "%APP_DIR%" mkdir "%APP_DIR%"',
+        f'powershell -Command "[IO.File]::WriteAllBytes(\'%APP_DIR%\\local_vivado_bridge.py\', [Convert]::FromBase64String(\'{bridge_b64}\'))"',
+        'echo Set WshShell = CreateObject("WScript.Shell") > "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
+        'echo WshShell.Run "pyw ""%APP_DIR%\\local_vivado_bridge.py""", 0, False >> "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
+        'wscript.exe "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
+        'echo Done! Refresh SILICONFORGE in your browser to use 1-Click Vivado Launch.',
+        'pause'
+    ])
     installer_b64 = base64.b64encode(installer_bat.encode("utf-8")).decode()
 
     html_code = f"""
