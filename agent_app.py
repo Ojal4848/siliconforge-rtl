@@ -354,9 +354,9 @@ def get_active_rtl_payload():
 
 def render_vivado_bridge_ui(widget_id="main"):
     """
-    Self-Guiding Universal Client Vivado Integration:
-    1. Local Vivado Connector active -> Direct 1-click GUI launch.
-    2. Not connected yet -> Shows Folder Sync, .ZIP Bundle, and a 1-click self-installing Windows Vivado Connector (.bat).
+    Turnkey Client Vivado Integration:
+    - Self-cleaning 1-click Windows installer (automatically stops duplicate instances).
+    - Uses targetAddressSpace: 'local' so Chrome triggers its native 1-click Allow popup instead of silently blocking.
     """
     has_files = os.path.exists("design.sv")
     payload_json = json.dumps(get_active_rtl_payload())
@@ -412,17 +412,18 @@ def render_vivado_bridge_ui(widget_id="main"):
 
     installer_bat = "\r\n".join([
         '@echo off',
-        'title SILICONFORGE Vivado Connector Setup',
-        'echo Installing SILICONFORGE Local Vivado Bridge...',
+        'title SILICONFORGE Vivado Connector',
+        'for /f "tokens=5" %%a in (\'netstat -aon ^| findstr :8765 ^| findstr LISTENING\') do taskkill /F /PID %%a >nul 2>&1',
         'set "APP_DIR=%USERPROFILE%\\SiliconForge_Connector"',
         'set "STARTUP_DIR=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"',
         'if not exist "%APP_DIR%" mkdir "%APP_DIR%"',
+        'del /f /q "%STARTUP_DIR%\\start_vivado_bridge.vbs" >nul 2>&1',
         f'powershell -Command "[IO.File]::WriteAllBytes(\'%APP_DIR%\\local_vivado_bridge.py\', [Convert]::FromBase64String(\'{bridge_b64}\'))"',
         'echo Set WshShell = CreateObject("WScript.Shell") > "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
         'echo WshShell.Run "pyw ""%APP_DIR%\\local_vivado_bridge.py""", 0, False >> "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
         'wscript.exe "%STARTUP_DIR%\\start_siliconforge_bridge.vbs"',
-        'echo Done! Refresh SILICONFORGE in your browser to use 1-Click Vivado Launch.',
-        'pause'
+        'echo SILICONFORGE Vivado Auto-Launcher is now active!',
+        'timeout /t 2 >nul'
     ])
     installer_b64 = base64.b64encode(installer_bat.encode("utf-8")).decode()
 
@@ -511,22 +512,19 @@ def render_vivado_bridge_ui(widget_id="main"):
     </style>
     </head>
     <body>
-        <!-- Tier 1: Local Vivado Detected -->
         <div id="local-box-{widget_id}" class="hidden">
             <button class="btn btn-local" onclick="launchLocalVivado()">⚡ LAUNCH LOCAL VIVADO IDE</button>
             <div id="status-local-{widget_id}" class="status-text">● Local Vivado Connected</div>
         </div>
 
-        <!-- Tier 2 & 3: Self-Guiding Setup for New Laptops -->
         <div id="public-box-{widget_id}" class="hidden">
             <div class="btn-row">
                 <button id="perm-btn-{widget_id}" class="btn btn-perm" onclick="syncToLocalFolder()">📁 SYNC TO FOLDER</button>
                 <a id="zip-link-{widget_id}" class="btn btn-zip" download="siliconforge_vivado_project.zip">⬇ .ZIP BUNDLE</a>
             </div>
             <div class="setup-guide">
-                <strong>Have AMD Vivado installed on Windows?</strong><br>
-                1. <a id="inst-link-{widget_id}" class="setup-link" download="Install_SiliconForge_Vivado_Connector.bat">Download 1-Click Vivado Auto-Connector (.bat)</a><br>
-                2. Run it once, then <a href="javascript:location.reload()" style="color:#38bdf8;">refresh this page</a> to unlock direct Vivado launch.
+                <strong>Using AMD Vivado on this PC?</strong>
+                <a id="inst-link-{widget_id}" class="setup-link" download="SiliconForge_Vivado_Launcher.bat">Install 1-Click Vivado Launcher</a>, run it once, and click <strong>Allow</strong> when Chrome asks for local device access.
             </div>
             <div id="status-public-{widget_id}" class="status-text"></div>
         </div>
@@ -556,8 +554,11 @@ def render_vivado_bridge_ui(widget_id="main"):
             async function detectLocalVivado() {{
                 try {{
                     const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 1200);
-                    const res = await fetch("http://127.0.0.1:8765/", {{ signal: controller.signal }});
+                    const timeoutId = setTimeout(() => controller.abort(), 1500);
+                    const res = await fetch("http://127.0.0.1:8765/", {{
+                        signal: controller.signal,
+                        targetAddressSpace: "local"
+                    }});
                     clearTimeout(timeoutId);
                     const data = await res.json();
 
@@ -566,7 +567,7 @@ def render_vivado_bridge_ui(widget_id="main"):
                         publicBox.classList.add("hidden");
                         const verMatch = (data.vivado_path || "").match(/Vivado\\\\([^\\\\]+)/i);
                         if (verMatch) {{
-                            statusLocal.textContent = "● Local Vivado " + verMatch[1] + " Ready (Auto-Connected)";
+                            statusLocal.textContent = "● Local Vivado " + verMatch[1] + " Ready";
                         }}
                         return;
                     }}
@@ -583,10 +584,11 @@ def render_vivado_bridge_ui(widget_id="main"):
                     return;
                 }}
                 statusLocal.style.color = "#38bdf8";
-                statusLocal.textContent = "Launching Vivado IDE on your PC...";
+                statusLocal.textContent = "Opening Vivado IDE...";
                 try {{
                     const res = await fetch("http://127.0.0.1:8765/", {{
                         method: "POST",
+                        targetAddressSpace: "local",
                         headers: {{ "Content-Type": "text/plain" }},
                         body: JSON.stringify(rtlPayload)
                     }});
@@ -633,7 +635,7 @@ catch {{synth_design -rtl -name rtl_1}}
                         await writable.close();
                     }}
                     statusPublic.style.color = "#34d399";
-                    statusPublic.textContent = "✓ Saved RTL & TCL directly to your selected folder!";
+                    statusPublic.textContent = "✓ Saved RTL & TCL directly to your folder!";
                 }} catch (err) {{}}
             }}
 
@@ -642,7 +644,7 @@ catch {{synth_design -rtl -name rtl_1}}
     </body>
     </html>
     """
-    components.html(html_code, height=138)
+    components.html(html_code, height=126)
 
 def ask_architect_copilot(prompt_text: str, api_key: str, model_name: str):
     """Queries the SoC Architect LLM with live design.sv and utilization.rpt context."""
