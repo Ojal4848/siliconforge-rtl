@@ -636,14 +636,29 @@ def ask_architect_copilot(prompt_text: str, api_key: str, model_name: str):
         f"Synthesis Summary:\n{util_context}"
     )
 
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[
-            {"role": "system", "content": system_context},
-            *st.session_state.chat_history[-6:]
-        ],
-        max_tokens=900
-    )
+    messages = [
+        {"role": "system", "content": system_context},
+        *st.session_state.chat_history[-6:]
+    ]
+    token_limit = 850 if "qwen" in model_name.lower() else 2048
+
+    try:
+        response = client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            max_tokens=token_limit
+        )
+    except Exception as e:
+        if "429" in str(e) or "rate_limit" in str(e).lower():
+            fallback_model = "openai/gpt-oss-20b" if model_name != "openai/gpt-oss-20b" else "openai/gpt-oss-120b"
+            response = client.chat.completions.create(
+                model=fallback_model,
+                messages=messages,
+                max_tokens=2048
+            )
+        else:
+            raise e
+
     bot_reply = response.choices[0].message.content
     st.session_state.chat_history.append({"role": "assistant", "content": bot_reply})
 
@@ -666,16 +681,20 @@ if active_api_key:
     try:
         client = Groq(api_key=active_api_key)
         models_data = client.models.list()
-        available_models = [
+        raw_ids = [
             m.id for m in models_data.data 
-            if any(k in m.id.lower() for k in ["llama-3", "mixtral", "qwen"]) 
-            and not any(x in m.id.lower() for x in ["guard", "whisper", "vision", "embed", "orpheus", "playht"])
+            if any(k in m.id.lower() for k in ["gpt-oss", "qwen", "llama-3", "mixtral"]) 
+            and not any(x in m.id.lower() for x in ["guard", "safeguard", "whisper", "vision", "embed", "orpheus", "playht"])
         ]
+        available_models = sorted(
+            raw_ids,
+            key=lambda x: (0 if "gpt-oss-120b" in x else (1 if "gpt-oss-20b" in x else (2 if "qwen" in x else 3)))
+        )
     except Exception:
         st.sidebar.error("API Authentication Failed.")
 
 if not available_models:
-    available_models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"]
+    available_models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 model_choice = st.sidebar.selectbox("Synthesis LLM Model", available_models)
 target_luts = st.sidebar.number_input("Max CLB LUT Budget", value=250, step=10)
