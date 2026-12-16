@@ -319,18 +319,22 @@ st.markdown("""
         border-right: 1px solid #1e293b !important;
     }
 
-    /* Fix Dropdown Popover Background Only */
-    div[data-baseweb="popover"] ul[data-baseweb="menu"],
-    div[data-baseweb="popover"] ul[role="listbox"] {
+    /* Fix Dropdown Popover Contrast Only */
+    div[data-baseweb="popover"],
+    div[data-baseweb="popover"] > div,
+    div[data-baseweb="popover"] ul,
+    div[data-baseweb="popover"] li,
+    ul[data-testid="stSelectboxVirtualDropdown"],
+    ul[data-testid="stSelectboxVirtualDropdown"] li {
         background-color: #090e1a !important;
-        border: 1px solid #334155 !important;
+        color: #f8fafc !important;
     }
-    div[data-baseweb="popover"] li[role="option"] {
-        background-color: #090e1a !important;
-    }
-    div[data-baseweb="popover"] li[role="option"]:hover,
-    div[data-baseweb="popover"] li[role="option"][aria-selected="true"] {
+    div[data-baseweb="popover"] li:hover,
+    div[data-baseweb="popover"] li[aria-selected="true"],
+    ul[data-testid="stSelectboxVirtualDropdown"] li:hover,
+    ul[data-testid="stSelectboxVirtualDropdown"] li[aria-selected="true"] {
         background-color: #1e293b !important;
+        color: #38bdf8 !important;
     }
 </style>
 """, unsafe_allow_html=True)
