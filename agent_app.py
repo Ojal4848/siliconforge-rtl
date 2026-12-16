@@ -318,6 +318,20 @@ st.markdown("""
         background-color: #080c17 !important;
         border-right: 1px solid #1e293b !important;
     }
+
+    /* Fix Dropdown Popover Background Only */
+    div[data-baseweb="popover"] ul[data-baseweb="menu"],
+    div[data-baseweb="popover"] ul[role="listbox"] {
+        background-color: #090e1a !important;
+        border: 1px solid #334155 !important;
+    }
+    div[data-baseweb="popover"] li[role="option"] {
+        background-color: #090e1a !important;
+    }
+    div[data-baseweb="popover"] li[role="option"]:hover,
+    div[data-baseweb="popover"] li[role="option"][aria-selected="true"] {
+        background-color: #1e293b !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -355,9 +369,9 @@ def get_active_rtl_payload():
 def render_vivado_bridge_ui(widget_id="main"):
     """
     Zero-Friction Client Vivado Launcher:
-    - Always presents the primary LAUNCH LOCAL VIVADO IDE button directly on the site.
-    - If connected, clicking launches Vivado immediately with zero popups.
-    - If first-time setup is needed on a new PC, clicking automatically triggers the one-time setup & Chrome Allow prompt.
+- Always presents the primary LAUNCH LOCAL VIVADO IDE button directly on the site.
+- If connected, clicking launches Vivado immediately with zero popups.
+- If first-time setup is needed on a new PC, clicking automatically triggers the one-time setup & Chrome Allow prompt.
     """
     has_files = os.path.exists("design.sv")
     payload_json = json.dumps(get_active_rtl_payload())
