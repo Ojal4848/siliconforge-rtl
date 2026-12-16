@@ -321,7 +321,7 @@ st.markdown("""
 
     /* Fix Dropdown Popover Contrast Only */
     div[data-baseweb="popover"],
-    div[data-baseweb="popover"] > div,
+    div[data-baseweb="popover"] div,
     div[data-baseweb="popover"] ul,
     div[data-baseweb="popover"] li,
     ul[data-testid="stSelectboxVirtualDropdown"],
