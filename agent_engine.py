@@ -21,23 +21,42 @@ def detect_eda_environment():
         "yosys_bin": yosys_path
     }
 
-def query_llm(prompt: str, api_key: str, model_name: str = "llama-3.1-8b-instant") -> str:
-    """Optimized API call with capped max_tokens to preserve Groq API rate limits."""
-    client = Groq(api_key=api_key)
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[
-            {"role": "system", "content": SYSTEM_HARDWARE_INSTRUCTION},
-            {"role": "user", "content": prompt}
-        ],
-        max_tokens=1024,
-        temperature=0.2
-    )
-    code = response.choices[0].message.content.strip()
+def _clean_markdown_fences(raw_text: str) -> str:
+    code = raw_text.strip()
     if code.startswith("```"):
         lines = code.splitlines()
         code = "\n".join(lines[1:-1] if lines[-1].startswith("```") else lines[1:])
-    return code
+    return code.strip()
+
+def query_llm(prompt: str, api_key: str, model_name: str = "openai/gpt-oss-120b") -> str:
+    """Adaptive API call: full 4096-token budget on gpt-oss-120b, OTPM-safe cap on qwen, and 429 fallback to gpt-oss-20b."""
+    client = Groq(api_key=api_key)
+    messages = [
+        {"role": "system", "content": SYSTEM_HARDWARE_INSTRUCTION},
+        {"role": "user", "content": prompt}
+    ]
+    token_limit = 850 if "qwen" in model_name.lower() else 4096
+
+    try:
+        response = client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            max_tokens=token_limit,
+            temperature=0.2
+        )
+    except Exception as e:
+        if "429" in str(e) or "rate_limit" in str(e).lower():
+            fallback_model = "openai/gpt-oss-20b" if model_name != "openai/gpt-oss-20b" else "openai/gpt-oss-120b"
+            response = client.chat.completions.create(
+                model=fallback_model,
+                messages=messages,
+                max_tokens=4096,
+                temperature=0.2
+            )
+        else:
+            raise e
+
+    return _clean_markdown_fences(response.choices[0].message.content)
 
 def generate_default_testbench():
     """Generates a default SystemVerilog testbench for simulation sources."""
@@ -82,19 +101,21 @@ def run_synthesis_execution() -> tuple[bool, str, str]:
         return passed, result.stdout, "AMD Vivado 2022.2"
     
     elif env["has_yosys"]:
-        ys_script = "read_verilog -sv design.sv\nsynth -top top_module\nstat\n"
+        ys_script = "read_verilog -sv design.sv\nhierarchy -check -top top_module\nsynth -top top_module\nstat\n"
         with open("synth_yosys.ys", "w") as f:
             f.write(ys_script)
         cmd = [env["yosys_bin"], "-s", "synth_yosys.ys"]
         result = subprocess.run(cmd, capture_output=True, text=True)
         with open("utilization.rpt", "w") as f:
             f.write(result.stdout)
-        return (result.returncode == 0), "Open-source synthesis completed via Yosys.", "Yosys Open Synthesis"
+        combined_log = f"{result.stdout}\n{result.stderr}"
+        passed = (result.returncode == 0) and ("ERROR:" not in combined_log)
+        return passed, combined_log, "Yosys Open Synthesis"
         
     else:
         return True, "No local EDA synthesis engine found. Syntax verification complete.", "LLM Verilog Compiler"
 
-def run_autonomous_loop(user_requirement: str, api_key: str, model_name: str = "llama-3.1-8b-instant", target_luts: int = None, max_iterations: int = 1):
+def run_autonomous_loop(user_requirement: str, api_key: str, model_name: str = "openai/gpt-oss-120b", target_luts: int = None, max_iterations: int = 1):
     error_log = ""
     ppa_feedback = ""
     
@@ -111,8 +132,8 @@ def run_autonomous_loop(user_requirement: str, api_key: str, model_name: str = "
         synth_passed, log_output, engine_used = run_synthesis_execution()
         
         if not synth_passed:
-            err_lines = [line for line in log_output.splitlines() if "ERROR" in line or "CRITICAL WARNING" in line]
-            error_log = "\n".join(err_lines[:10])
+            err_lines = [line for line in log_output.splitlines() if "ERROR" in line or "CRITICAL WARNING" in line or "syntax error" in line.lower()]
+            error_log = "\n".join(err_lines[:10]) if err_lines else log_output[-800:]
             continue
         else:
             error_log = ""
